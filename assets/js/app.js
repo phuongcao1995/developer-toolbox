@@ -3,6 +3,8 @@ import { CATEGORIES, TOOLS, getTool, getCategory, searchToolsDetailed, validateR
 import { storage, settings } from './storage.js';
 import { createRouter, hrefTo } from './router.js';
 import * as ui from './components/ui.js';
+import { detect, isRecognised } from './shared/detect.js';
+import * as handoff from './handoff.js';
 
 const { $, $$, el, escapeHtml, renderIcons, icon } = ui;
 const main = $('#main');
@@ -104,6 +106,7 @@ function viewDashboard() {
     el('h1', {}, 'Developer Toolbox'),
     el('p', {}, `${TOOLS.length} tools that run in your browser; your input stays local (see About for the few that use the network).`,
       totals.opens ? [` · ${totals.opens} ${totals.opens === 1 ? 'open' : 'opens'} across ${totals.tools} ${totals.tools === 1 ? 'tool' : 'tools'}`, topTool ? [', most used: ', el('a', { href: hrefTo('tool', topTool.id) }, topTool.name)] : ''] : '')));
+  frag.append(smartPaste());
   if (favs.length) frag.append(section('Favorites', toolGrid(favs)));
   if (rec.length) frag.append(section('Recently used', toolGrid(rec), el('a', { href: hrefTo('recent'), class: 'link' }, 'View all')));
   if (frequent.length) frag.append(section('Most used', toolGrid(frequent, t => `${used[t.id].count} opens`)));
@@ -117,6 +120,79 @@ function viewDashboard() {
     return el('a', { class: 'cat-card', 'data-cat': c.id, href: hrefTo('category', c.id) }, el('span', { html: icon(c.icon) }), el('div', {}, el('strong', {}, c.name), el('small', {}, `${n} tools`)));
   }))));
   return { title: 'Dashboard', node: frag };
+}
+
+// ---------- Smart paste and "Send to…" ----------
+/** Open `toolId` and put `text` into it. The text stays in memory: it is never put in the URL or stored by the shell. */
+function sendTo(toolId, { text, field, run }) {
+  handoff.set(toolId, { text, field, run });
+  router.go('tool', toolId);
+}
+
+/** Buttons for the tools that can take `text`, best match first. */
+function suggestionList(text, { exclude, onPick } = {}) {
+  const found = detect(text).filter(s => s.id !== exclude && getTool(s.id)?.io?.in);
+  return el('div', { class: 'suggest-list' }, found.map((s, i) => {
+    const tool = getTool(s.id);
+    return el('button', { class: `btn suggest${i === 0 && isRecognised(found) ? ' btn-primary' : ''}`, type: 'button', 'data-cat': tool.category, 'data-send': tool.id,
+      onclick: () => { onPick?.(); sendTo(tool.id, { ...s, text }); } }, el('span', { html: icon(tool.icon) }), el('span', {}, tool.name));
+  }));
+}
+
+function smartPaste() {
+  const box = el('textarea', { class: 'textarea code smart-input', rows: '2', spellcheck: 'false', 'aria-label': 'Paste anything to find the right tool',
+    placeholder: 'Paste JSON, a token, a cURL command, SQL, a timestamp, a colour…' });
+  const result = el('div', { class: 'smart-result', 'aria-live': 'polite' });
+  box.addEventListener('input', ui.debounce(() => {
+    const text = box.value;
+    if (!text.trim()) { result.replaceChildren(); return; }
+    const found = detect(text);
+    result.replaceChildren(el('p', { class: 'hint' }, isRecognised(found) ? `Looks like: ${found[0].label}. Open it in:` : 'Open this text in:'), suggestionList(text));
+    renderIcons(result);
+  }, 120));
+  return section('Smart paste', el('div', { class: 'smart-paste' }, box, result), el('span', { class: 'hint' }, 'Detected on this device.'));
+}
+
+/** The result a tool currently shows. When a tool converts both ways, the box the user did not type in is the result. */
+function readOutput(tool, root, lastTyped) {
+  for (const sel of tool.io.out) {
+    const node = root.querySelector(sel);
+    if (!node || (tool.io.out.length > 1 && node === lastTyped)) continue;
+    const text = 'value' in node ? node.value : node.textContent;
+    if (text?.trim()) return text;
+  }
+  return '';
+}
+
+function openSendTo(tool, root) {
+  const text = readOutput(tool, root, root.lastInput);
+  if (!text) { ui.toast('There is no result to send yet', 'error'); return; }
+  let dlg = null;
+  const body = el('div', { class: 'stack' }, el('p', { class: 'hint' }, `Send the result (${ui.formatBytes(new Blob([text]).size)}) to:`),
+    suggestionList(text, { exclude: tool.id, onPick: () => dlg.close() }));
+  dlg = ui.openModal({ title: 'Send to…', body });
+  renderIcons(dlg.modal);
+}
+
+/** Put handed-over text into a freshly mounted tool, asking first if that would replace something the user had there. */
+async function receive(tool, root, token) {
+  const item = handoff.take(tool.id);
+  if (!item || !tool.io?.in) return;
+  const field = root.querySelector(item.field || tool.io.in);
+  if (!field) return;
+  if (field.value.trim() && field.value !== item.text && field.value !== field.defaultValue) {
+    const ok = await ui.confirmDialog('Replace existing text?', `${tool.name} already has text in that box.`, 'Replace');
+    if (!ok || token !== mountToken) return;
+  }
+  field.value = item.text;
+  root.lastInput = field;
+  if (field.value !== item.text && field.tagName === 'INPUT') { ui.toast('That text does not fit this field', 'error'); return; }
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+  // A field override brings its own action (or none); otherwise use the tool's.
+  const run = item.field ? item.run : tool.io.run;
+  if (run) root.querySelector(run)?.click();
+  field.focus({ preventScroll: true });
 }
 
 // Sorting and view preferences for the catalog pages, remembered between visits.
@@ -273,6 +349,10 @@ async function viewTool(id, rerender = false) {
     return { title: tool.name, node: page };
   }
   const root = el('div', { class: `tool-root tool-${id}` }, el('div', { class: 'loading-block' }, el('span', { class: 'spinner' }), 'Loading tool…'));
+  if (tool.io?.out) {
+    root.addEventListener('input', e => { if (e.isTrusted) root.lastInput = e.target; }); // which side the user is converting from
+    head.append(el('button', { class: 'btn send-to', type: 'button', title: 'Send the result to another tool', html: `${icon('send')}<span>Send to…</span>`, onclick: () => openSendTo(tool, root) }));
+  }
   page.append(head, root);
   // Mount asynchronously so the shell paints first.
   queueMicrotask(() => mountTool(tool, root));
@@ -343,6 +423,7 @@ async function mountTool(tool, root, attempt = 0) {
     life.onCleanup(cleanup); // tools may still simply return a cleanup function
     if (token !== mountToken) return life.dispose();
     renderIcons(root);
+    await receive(tool, root, token);
   } catch (err) {
     life.dispose();
     if (err?.name === 'AbortError' && token !== mountToken) return;
@@ -379,6 +460,7 @@ async function route(r = router.current, rerender = false) {
   try { disposeTool?.(); } catch (e) { console.error(e); }
   disposeTool = null;
   ui.setDebounceScope(null);
+  if (r.name !== 'tool') handoff.clear();
   let view;
   switch (r.name) {
     case 'dashboard': view = viewDashboard(); break;
@@ -444,6 +526,15 @@ function openPalette() {
   const status = el('div', { class: 'sr-only', role: 'status' });
   const footer = el('div', { class: 'palette-foot', html: '<span><kbd>↑</kbd><kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span>' });
 
+  let pasted = null; // text pasted into the search box that was recognised (a search input would lose its line breaks)
+  input.addEventListener('paste', e => {
+    const text = e.clipboardData?.getData('text/plain') || '';
+    const found = detect(text);
+    if (input.value || !isRecognised(found)) return;
+    e.preventDefault(); pasted = { text, found }; idx = 0;
+    input.value = `Pasted ${found[0].label}`; input.select(); draw();
+  });
+
   /** Empty query: suggest favorites and recent tools first, then everything else. */
   const suggestions = () => {
     const first = [...new Set([...recent.list(), ...favorites.list()])];
@@ -458,9 +549,11 @@ function openPalette() {
     chips.replaceChildren(...[{ id: null, name: 'All' }, ...CATEGORIES].map(c => el('button', { class: `chip${cat === c.id ? ' active' : ''}`, 'data-cat': c.id, 'aria-pressed': cat === c.id, tabindex: '-1',
       onclick: () => { cat = c.id; idx = 0; draw(); input.focus(); } }, c.name)));
     const q = input.value.trim();
-    items = q ? searchToolsDetailed(q, cat) : suggestions();
+    if (pasted && q !== `Pasted ${pasted.found[0].label}`) pasted = null;
+    items = pasted ? pasted.found.filter(s => getTool(s.id)?.io?.in).map(s => ({ tool: getTool(s.id), ranges: [], tag: s.label, suggestion: s })).filter(r => !cat || r.tool.category === cat)
+      : q ? searchToolsDetailed(q, cat) : suggestions();
     list.replaceChildren(...(items.length ? items.map((r, i) => el('a', { class: 'palette-item', 'data-cat': r.tool.category, id: `palette-opt-${i}`, ...toolLinkAttrs(r.tool), role: 'option', 'aria-selected': 'false', tabindex: '-1',
-      onclick: () => palette?.close(), onmousemove: () => { if (idx !== i) setActive(i); } },
+      onclick: e => { if (pasted) { e.preventDefault(); open(i); } else palette?.close(); }, onmousemove: () => { if (idx !== i) setActive(i); } },
       el('span', { html: icon(r.tool.icon) }),
       el('div', { class: 'palette-text' }, el('strong', {}, highlight(r.tool.name, r.ranges)), el('small', {}, r.tool.description)),
       r.tag ? el('span', { class: 'badge' }, r.tag) : null))
@@ -468,7 +561,12 @@ function openPalette() {
     status.textContent = items.length ? `${items.length} ${items.length === 1 ? 'tool' : 'tools'} available` : 'No matching tools';
     renderIcons(list); setActive(idx);
   };
-  const open = i => { const r = items[i]; if (!r) return; palette.close(); router.go('tool', r.tool.id); };
+  const open = i => {
+    const r = items[i]; if (!r) return;
+    const text = pasted?.text;
+    palette.close();
+    if (text === undefined) router.go('tool', r.tool.id); else sendTo(r.tool.id, { ...r.suggestion, text });
+  };
   input.addEventListener('input', ui.debounce(() => { idx = 0; draw(); }, 60));
   input.addEventListener('keydown', e => {
     const page = 6;

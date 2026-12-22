@@ -19,6 +19,8 @@ The app is deployed as Cloudflare static assets (`wrangler.jsonc`); `.assetsigno
 
 - Sidebar and top bar, dashboard (favorites, recently used, most used, recently updated, categories), All Tools catalog
 - **Global search (Ctrl/Cmd + K, or `/`)**: fuzzy, typo tolerant, searches name, description, keywords and category, highlights matches, full keyboard control
+- **Smart paste**: paste JSON, a token, a cURL command, SQL, a timestamp and more on the dashboard or into Ctrl+K, and open it in the right tool
+- **Send to…**: pass a tool's result straight into another tool (the text stays in memory, never in the URL)
 - **Keyboard shortcuts** (press `?`): `g` then `d`/`t`/`f`/`r`/`s` to navigate, Alt+1…9 for your quick-access tools
 - Light and dark themes, default editor font size and indentation, "Clear history" and "Reset preferences" (all stored in `localStorage`)
 - Responsive layout from desktop to 375 px phones, off-canvas navigation, keyboard and screen-reader support

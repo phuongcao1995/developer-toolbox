@@ -121,6 +121,9 @@ Categories: JSON & Data, Text & Docs, Code Development, URL/Time & Utilities, AP
 
 ## 6. Shared components
 
+- **Passing text between tools**: the `IO` map in `registry.js` names each tool's input field (`in`), result fields (`out`) and optional action button (`run`).
+  `shared/detect.js` guesses what a text is, and `handoff.js` holds it in memory until the target tool has mounted. A new tool joins by adding one `IO` line.
+
 - **`ui.js`**: DOM helper `el()`, `escapeHtml`, toasts, modal and confirm dialog (focus is trapped and restored), clipboard and file helpers, tab wiring with ARIA roles
   and arrow-key navigation (`initTabs`), `bindActions`, a cancellable `debounce`, lazy `loadScript` (optional SRI hash), `showMessage` (sets `role=alert` or `status`).
 - **`editor.js`** (`createEditor(textarea, options)`): wraps an existing textarea in place (same element, native undo preserved) and adds a line-number gutter, an

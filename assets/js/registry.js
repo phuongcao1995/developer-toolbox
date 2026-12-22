@@ -108,6 +108,43 @@ const ADDED_ON = {
 };
 for (const [date, ids] of Object.entries(ADDED_ON)) for (const id of ids) { const tool = getTool(id); if (tool) tool.added = date; }
 
+/**
+ * Text that can be passed between tools. `in` is the field that receives text ("Smart paste", "Send to…"); `out` lists the
+ * fields a tool's result can be read from; `run` is the button to press after filling `in`, for tools that do not react to
+ * typing. Selectors are scoped to the tool's own root. A tool may have any of the three.
+ */
+const d = name => `[data-el="${name}"]`;
+const a = name => `[data-action="${name}"]`;
+const IO = {
+  'json-formatter': { in: d('input'), out: [d('output')], run: a('format') },
+  'cyberchef': { in: d('input'), out: [d('output')] },
+  'jwt-decoder': { in: d('input'), out: [d('payload')] },
+  'regex-tester': { in: d('text') },
+  'diff-checker': { in: '#df-a' },
+  'markdown-editor': { in: '#me-input', out: ['#me-input'] },
+  'text-pad': { in: '#tp-area', out: ['#tp-area'] },
+  'code-beautifier': { in: '#cb-input', out: ['#cb-output'], run: '#cb-beautify' },
+  'sql-formatter': { in: '#sf-input', out: ['#sf-out-format'], run: '#sf-format' },
+  'html-entity-converter': { in: '#hec-text', out: ['#hec-ent', '#hec-text'] },
+  'prettier-playground': { in: '#pp-input', out: ['#pp-output'], run: '#pp-format' },
+  'base64-converter': { in: '#b64-text-in', out: ['#b64-text-out', '#b64-text-in'], run: a('text-encode') },
+  'ts-interface-generator': { in: '#tsg-input', out: ['#tsg-output'] },
+  'url-encoder': { in: '#urlenc-in', out: ['#urlenc-out', '#urlenc-in'], run: a('encode') },
+  'cron-generator': { in: '#cron-expr' },
+  'timestamp-converter': { in: '#ts-unix' },
+  'table-converter': { in: '#tc-in', out: ['#tc-out'], run: '#tc-convert' },
+  'sql-query-analyzer': { in: '#qa-input' },
+  'openapi-viewer': { in: '#oa-input', run: '#oa-load' },
+  'curl-converter': { in: '#cc-input', out: ['#cc-output'] },
+  'xml-formatter': { in: '#xf-input', out: ['#xf-output'], run: '#xf-format' },
+  'yaml-formatter': { in: '#yf-input', out: ['#yf-output'], run: '#yf-format' },
+  'file-hash-generator': { in: '#fh-text' },
+  'qr-code': { in: '#qr-text' },
+  'color-converter': { in: '#cc-input' },
+  'http-header-analyzer': { in: '#ha-text', out: ['#ha-report'] },
+};
+for (const [id, io] of Object.entries(IO)) Object.assign(getTool(id) || {}, { io });
+
 /** Dev-time sanity check of the registry; returns a list of problems (empty = healthy). */
 export function validateRegistry(tools = TOOLS, categories = CATEGORIES) {
   const problems = [], seen = new Set(), cats = new Set(categories.map(c => c.id));
